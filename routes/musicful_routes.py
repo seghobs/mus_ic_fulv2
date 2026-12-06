@@ -417,6 +417,34 @@ def api_download(song_uuid):
     return stream_song(song_uuid, attachment=True)
 
 
+@musicful_bp.route("/api/stem-audio")
+def api_stem_audio():
+    url = request.args.get("url", "")
+    try:
+        source = urlsplit(url)
+    except ValueError:
+        return "", 400
+    if (source.scheme != "https" or source.netloc not in ("files.topmediai.com", "files.musicful.ai")
+            or not source.path or source.fragment):
+        return "", 400
+    headers = {"Accept-Encoding": "identity", "Referer": "https://www.musicful.ai/"}
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
+    try:
+        upstream = streaming_requests.get(url, headers=headers, stream=True, allow_redirects=False, timeout=(10, 30))
+    except streaming_requests.RequestException:
+        return "", 502
+    if upstream.status_code == 416:
+        size = upstream.headers.get("Content-Range")
+        upstream.close()
+        return "", 416, {"Content-Range": size} if size else {}
+    mime = upstream.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+    if upstream.status_code not in (200, 206) or mime not in ("audio/wav", "audio/x-wav", "audio/wave"):
+        upstream.close()
+        return "", 502
+    return audio_response(upstream, "audio/wav")
+
+
 def stream_song(song_uuid, attachment):
     url = get_song_url(song_uuid)
     headers = {"Accept-Encoding": "identity"}
@@ -437,15 +465,19 @@ def stream_song(song_uuid, attachment):
         upstream.close()
         return jsonify({"error": "Dosya hazır değil", "ready": False}), 416 if status == 416 else 502
 
+    return audio_response(upstream, "audio/mpeg", f"{song_uuid}.mp3" if attachment else None)
+
+
+def audio_response(upstream, mime, filename=None):
     def chunks():
         try:
             yield from upstream.iter_content(chunk_size=64 * 1024)
         finally:
             upstream.close()
 
-    response = Response(stream_with_context(chunks()), status=upstream.status_code, mimetype="audio/mpeg")
-    if attachment:
-        response.headers.set("Content-Disposition", "attachment", filename=f"{song_uuid}.mp3")
+    response = Response(stream_with_context(chunks()), status=upstream.status_code, mimetype=mime)
+    if filename:
+        response.headers.set("Content-Disposition", "attachment", filename=filename)
     response.headers["Cache-Control"] = "no-store"
     for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
         if name in upstream.headers:

@@ -137,7 +137,12 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
                                 </div>
                             </div>
                         </div>
-                        <div class="flex gap-2 flex-shrink-0">${actions}</div>
+                        <div class="flex flex-wrap justify-end gap-2">
+                            ${actions}
+                            <button type="button" onclick="openSongDetails(this.closest('[data-sid]').dataset.sid)" aria-label="Şarkı ayrıntıları" title="Şarkı ayrıntıları" class="shadcn-button-secondary px-3 py-1.5">
+                                <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
+                            </button>
+                        </div>
                     </div>
                     ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${escapeLibraryText(song.style)}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${escapeLibraryText(song.lyrics)}</pre></div></details></div>` : ''}
                 </div>
@@ -250,6 +255,7 @@ function syncSongs(newSongs) {
                             <a href="${url}" download class="shadcn-button-secondary px-3 py-1.5 text-xs flex items-center gap-2">
                                 <i class="fa-solid fa-download text-[10px]"></i> İndir
                             </a>
+                            <button type="button" onclick="openSongDetails(this.closest('[data-sid]').dataset.sid)" class="shadcn-button-secondary px-3 py-1.5 text-xs">Ayrıntılar</button>
                         </div>
                     </div>
                     ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${escapeLibraryText(song.style)}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${escapeLibraryText(song.lyrics)}</pre></div></details></div>` : ''}

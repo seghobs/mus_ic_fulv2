@@ -5,6 +5,28 @@ from routes.musicful_routes import musicful_bp
 
 
 class StreamingTests(unittest.TestCase):
+    def test_stem_proxy_streams_wav_ranges_from_musicful_cdn(self):
+        app = Flask(__name__)
+        app.register_blueprint(musicful_bp)
+        client = app.test_client()
+        upstream = Mock(status_code=206, headers={
+            'Content-Type': 'audio/x-wav', 'Content-Range': 'bytes 0-3/40'
+        })
+        upstream.iter_content.return_value = iter([b'RIFF'])
+        with patch('routes.musicful_routes.streaming_requests.get', return_value=upstream) as get:
+            response = client.get('/api/stem-audio', query_string={'url': 'https://invalid.example/track.wav'})
+            self.assertEqual(response.status_code, 400)
+            get.assert_not_called()
+            response = client.get('/api/stem-audio', query_string={'url': 'https://files.topmediai.com/track.wav'},
+                                  headers={'Range': 'bytes=0-3'})
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response.content_type, 'audio/wav')
+            self.assertEqual(response.headers['Content-Range'], 'bytes 0-3/40')
+            self.assertEqual(response.data, b'RIFF')
+            self.assertFalse(get.call_args.kwargs['allow_redirects'])
+            self.assertEqual(get.call_args.kwargs['headers']['Range'], 'bytes=0-3')
+            response.close()
+
     def test_proxy_refreshes_expired_url_and_preserves_range(self):
         app = Flask(__name__)
         app.register_blueprint(musicful_bp)

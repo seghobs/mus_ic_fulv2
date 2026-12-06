@@ -66,6 +66,10 @@ function selectProductionSong() {
     form.elements.full_lyrics.value = song.lyrics || song.lyric || '';
     if (['v5.0', 'v5.5'].includes(song.mv)) form.elements.mv.value = song.mv;
     form.elements.end.value = Math.min(30, (song.duration || 30000) / 1000);
+    const duration = Number(song.duration) / 1000;
+    form.elements.continue_at.value = duration > 0 ? duration : '';
+    form.elements.continue_at.max = duration > 0 ? duration : 3600;
+    form.elements.style.value = song.style || '';
 }
 
 async function submitProduction(event) {
@@ -78,6 +82,17 @@ async function submitProduction(event) {
     payload.account = productionAccount;
     payload.instrumental = form.elements.instrumental.checked;
     for (const key of ['bpm', 'start', 'end']) if (key in payload) payload[key] = Number(payload[key]);
+    if (kind === 'extend') {
+        if (payload.continue_at === '') {
+            document.getElementById('productionMessage').textContent = 'Uzatılacak noktayı saniye olarak gir.';
+            return;
+        }
+        payload.continue_at = Number(payload.continue_at);
+    }
+    if ('extension_lyrics' in payload) {
+        payload.lyrics = payload.extension_lyrics;
+        delete payload.extension_lyrics;
+    }
     const button = document.getElementById('productionSubmit');
     const message = document.getElementById('productionMessage');
     productionSubmitting = true;

@@ -90,7 +90,27 @@ def stop_server(process):
         process.wait(timeout=5)
 
 
+def restore_launcher_window():
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        kernel32.GetConsoleWindow.restype = wintypes.HWND
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        window = kernel32.GetConsoleWindow()
+        if window:
+            user32.ShowWindow(window, 9)  # SW_RESTORE: undo hidden/minimized state.
+            user32.SetForegroundWindow(window)
+    except (OSError, AttributeError):
+        pass  # Console visibility must not prevent the application from starting.
+
+
 def main():
+    restore_launcher_window()
     print(BANNER, flush=True)
     process = None
     log_path = ROOT / "musicful-server.log"
@@ -114,6 +134,7 @@ def main():
             print("\n  HAZIR  |  " + URL, flush=True)
             print("  Tarayici aciliyor. Kapatmak icin CTRL+C.\n", flush=True)
             webbrowser.open(URL)
+            restore_launcher_window()
             if wait_for_server(process) != 0:
                 raise RuntimeError("Sunucu beklenmedik sekilde durdu.")
     except KeyboardInterrupt:

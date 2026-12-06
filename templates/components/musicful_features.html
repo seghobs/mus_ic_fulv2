@@ -5,7 +5,7 @@
         <button type="button" class="feature-modal-close" onclick="document.getElementById('accountRecords').close()" aria-label="Pencereyi kapat"><i class="fa-solid fa-xmark"></i></button>
     </header>
     <label for="recordKind" class="text-xs text-zinc-400">Gösterilecek liste</label>
-    <select id="recordKind" onchange="loadAccountRecords(1)" class="shadcn-input w-full p-3 mt-2 mb-4">
+    <select id="recordKind" onchange="showAccountRecordList()" class="shadcn-input w-full p-3 mt-2 mb-4">
         <option value="credits">Kredi hareketleri</option>
         <option value="personas">Persona listesi</option>
         <option value="playlists">Çalma listeleri</option>
@@ -13,10 +13,44 @@
         <option value="notifications">Bildirimler</option>
         <option value="covers">AI Cover geçmişi</option>
     </select>
+    <button id="recordsBack" type="button" onclick="showAccountRecordList()" hidden class="shadcn-button-secondary px-3 py-2 mb-3">Çalma listelerine dön</button>
     <div id="recordItems" class="space-y-3 max-h-[55vh] overflow-y-auto" aria-live="polite"></div>
     <div class="records-pagination flex items-center justify-between gap-3 mt-4">
         <button id="recordsPrev" onclick="loadAccountRecords(recordPage-1)" class="shadcn-button-secondary px-3 py-2 disabled:opacity-40">Önceki</button>
         <span id="recordPageLabel" class="text-xs text-zinc-500"></span>
         <button id="recordsNext" onclick="loadAccountRecords(recordPage+1)" class="shadcn-button-secondary px-3 py-2 disabled:opacity-40">Sonraki</button>
     </div>
+</dialog>
+
+<dialog aria-labelledby="songDetailsHeading" id="songDetails" class="bg-[#0c0c14] text-zinc-200 border border-zinc-800 rounded-xl p-5 w-full max-w-xl max-h-[90vh] overflow-y-auto backdrop:bg-black/70">
+    <header class="feature-modal-header">
+        <div class="feature-modal-icon"><i class="fa-solid fa-music" aria-hidden="true"></i></div>
+        <h2 id="songDetailsHeading">Şarkı ayrıntıları</h2>
+        <button type="button" class="feature-modal-close" onclick="document.getElementById('songDetails').close()" aria-label="Pencereyi kapat"><i class="fa-solid fa-xmark"></i></button>
+    </header>
+    <form id="songDetailsForm" onsubmit="saveSongDetails(event)" class="space-y-3">
+        <fieldset class="space-y-3" disabled>
+            <label class="block text-xs">Şarkı adı
+                <input name="title" maxlength="80" required class="shadcn-input w-full p-2 mt-1">
+            </label>
+            <div class="flex flex-wrap gap-2">
+                <button type="submit" class="shadcn-button-primary px-3 py-2">Adı kaydet</button>
+                <button type="button" id="songFavorite" onclick="saveSongDetails(event, true)" class="shadcn-button-secondary px-3 py-2">Favoriye ekle</button>
+            </div>
+        </fieldset>
+        <p id="songDetailsMessage" class="text-sm" role="status"></p>
+        <label class="block text-xs">Stil
+            <textarea name="style" rows="2" readonly class="shadcn-input w-full p-2 mt-1"></textarea>
+        </label>
+        <label class="block text-xs">Şarkı sözleri
+            <textarea name="lyrics" rows="6" readonly class="shadcn-input w-full p-2 mt-1"></textarea>
+        </label>
+        <section class="space-y-2 border-t border-white/10 pt-3">
+            <h3 class="text-sm font-semibold">Vokal ve enstrüman</h3>
+            <button type="button" id="splitSongButton" onclick="splitSongTracks()" class="shadcn-button-secondary px-3 py-2 disabled:opacity-40" disabled>Vokal ve enstrümanı ayır</button>
+            <p class="text-xs text-zinc-400">Bu işlem Musicful kredisi kullanabilir.</p>
+            <p id="splitSongMessage" class="text-sm" role="status"></p>
+            <div id="splitSongTracksResult" class="space-y-3"></div>
+        </section>
+    </form>
 </dialog>

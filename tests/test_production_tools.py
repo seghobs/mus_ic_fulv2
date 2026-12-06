@@ -58,6 +58,61 @@ class ProductionTests(unittest.TestCase):
             self.assertEqual(call.call_args.kwargs['data']['continue_clip_id'], 'extended-song')
             self.assertEqual(call.call_args.kwargs['data']['action'], 'concat')
 
+    def test_extend_uses_source_uuid_and_milliseconds(self):
+        with patch('routes.musicful_features.call_service', return_value={'song_ids': ['extension']}) as call:
+            r = self.post('extend', song_id='source-uuid', continue_at=12.125, mv='v5.5', lyrics='New verse')
+            self.assertEqual(r.json['song_ids'], ['extension'])
+            self.assertTrue(call.call_args.args[1].endswith('/v2/advanced/text-to-song'))
+            self.assertEqual(call.call_args.kwargs['json']['continue_clip_id'], 'source-uuid')
+            self.assertEqual(call.call_args.kwargs['json']['continue_at'], 12125)
+            self.assertEqual(self.post('extend', song_id='source-uuid', continue_at=-1, mv='v5.5').status_code, 400)
+            self.assertEqual(call.call_count, 1)
+
+    def test_vocal_and_instrumental_actions_use_existing_task_response(self):
+        with patch('routes.musicful_features.call_service', return_value={'song_ids': ['variant']}) as call:
+            self.assertEqual(self.post('add_vocals', song_id='song', mv='v5.5').status_code, 400)
+            call.assert_not_called()
+            for kind, lyrics, instrumental in [('add_vocals', 'Verse', 0), ('add_instrumental', '', 1)]:
+                self.assertEqual(self.post(kind, song_id='song', mv='v5.5', lyrics=lyrics).json['song_ids'], ['variant'])
+                payload = call.call_args.kwargs['json']
+                self.assertEqual(payload['action'], kind)
+                self.assertEqual(payload['instrumental'], instrumental)
+
+    def test_song_actions_use_numeric_id_and_bound_account(self):
+        with patch('routes.musicful_features.call_service') as call:
+            self.assertEqual(self.client.put('/api/features/song/123', json={'account': 'other', 'title': 'New'}).status_code, 400)
+            call.assert_not_called()
+            response = self.client.put('/api/features/song/123', json={'account': 'account-a', 'title': 'New'})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(call.call_args.args[1].endswith('/v1/song/123'))
+            self.assertEqual(call.call_args.kwargs['files'], {'title': (None, 'New')})
+            self.client.put('/api/features/song/123', json={'account': 'account-a', 'favorite': True})
+            self.assertEqual(call.call_args.kwargs['json'], {'id': '123'})
+            self.client.put('/api/features/song/123', json={'account': 'account-a', 'favorite': False})
+            self.assertEqual(call.call_args.args[0], 'DELETE')
+
+    def test_playlist_pages_only_expose_song_titles(self):
+        with patch('routes.musicful_features.call_service', return_value={
+            'list': [{'title': 'Track', 'private_field': 'value'}], 'total_pages': 2
+        }) as call:
+            response = self.client.get('/api/features/playlist/abc/songs?page=2')
+            self.assertEqual(response.json, {'items': [{'title': 'Track'}], 'page': 2, 'has_more': False})
+            self.assertTrue(call.call_args.args[1].endswith('/v1/playlist/abc/songs'))
+
+    def test_stem_separation_returns_two_https_tracks_and_checks_account(self):
+        path = '/api/features/stems/song-uuid'
+        tracks = {'vocals': 'https://files.topmediai.com/voice.wav',
+                  'background': 'https://files.topmediai.com/music.wav'}
+        with patch('routes.musicful_features.call_service', return_value=tracks) as call:
+            self.assertEqual(self.client.post(path, json={'account': 'other'}).status_code, 400)
+            call.assert_not_called()
+            response = self.client.post(path, json={'account': 'account-a'})
+            self.assertEqual(response.json['tracks'], tracks)
+            self.assertTrue(call.call_args.args[1].endswith('/v1/song-uuid/vocal-remover'))
+            self.assertEqual(call.call_args.kwargs['expected_scope'], 'account-a')
+            call.return_value = {'vocals': tracks['vocals']}
+            self.assertEqual(self.client.post(path, json={'account': 'account-a'}).status_code, 502)
+
     def test_soundtrack_compresses_before_generation(self):
         with patch('routes.musicful_features.call_service', side_effect=[{'compressed_video_url': 'https://cdn.example/small.mp4'}, {'song_ids': ['r']}]) as call:
             self.assertEqual(self.post('soundtrack', video_url='https://cdn.example/video.mp4').status_code, 200)

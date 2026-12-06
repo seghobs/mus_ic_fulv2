@@ -5,6 +5,7 @@ import re
 import requests
 from flask import Blueprint, jsonify, request
 from core.auth import load_token, api_headers
+from routes.musicful_routes import decrypt_audio_url
 
 features_bp = Blueprint('musicful_features', __name__)
 MAIN = 'https://aimusic-api.topmediai.com/musicful'
@@ -18,12 +19,12 @@ LISTS = {
 }
 
 
-def call_service(method, url, expected_scope=None, **kwargs):
+def call_service(method, url, expected_scope=None, timeout=(10, 45), **kwargs):
     token = load_token()
     if expected_scope and hashlib.sha256(token.encode()).hexdigest() != expected_scope:
         raise ValueError('Hesap değişti. İşlem gönderilmedi.')
     headers = {**api_headers(token), 'terminal': 'web'}
-    response = requests.request(method, url, headers=headers, timeout=(10, 45), **kwargs)
+    response = requests.request(method, url, headers=headers, timeout=timeout, **kwargs)
     body = response.json()
     if not response.ok or not isinstance(body, dict) or not (
             body.get('status') == 200 or body.get('code') in (0, 200)):
@@ -91,6 +92,11 @@ def list_feature(kind):
                'created_at_unix', 'scene_description'}
     items = [{k: v for k, v in row.items() if k in allowed and isinstance(v, (str, int, float, bool))}
              for row in rows if isinstance(row, dict)]
+    if kind == 'playlists':
+        items = [{'id': row.get('playlist_id', row.get('id')),
+                  'name': row.get('playlist_name', row.get('name', '')),
+                  'song_count': row.get('playlist_song_numbers', row.get('song_count', 0))}
+                 for row in rows if isinstance(row, dict)]
     more = data.get('has_more')
     if more is None:
         pagination = data.get('page')
@@ -119,6 +125,71 @@ def song_identifier(value):
     return value
 
 
+@features_bp.get('/api/features/song/<song_id>')
+def song_detail(song_id):
+    scope = account_scope()
+    result = call_service('GET', MAIN + f'/v1/song/{song_identifier(song_id)}', expected_scope=scope)
+    song = result.get('result') if isinstance(result, dict) else None
+    if not isinstance(song, dict) or str(song.get('id')) != song_id:
+        return jsonify(error='Şarkı ayrıntıları alınamadı.'), 502
+    return jsonify(account=scope, title=song.get('title') or '', lyrics=song.get('lyrics') or '',
+                   style=song.get('style') or '', favorite=bool(song.get('is_favorite')))
+
+
+@features_bp.put('/api/features/song/<song_id>')
+def update_song(song_id):
+    song_identifier(song_id)
+    data = request.get_json(silent=True)
+    scope = account_scope()
+    if not isinstance(data, dict) or data.get('account') != scope:
+        raise ValueError('Hesap değişti. Şarkı ayrıntılarını yeniden açın.')
+    if 'favorite' in data:
+        favorite = data['favorite']
+        if type(favorite) is not bool:
+            raise ValueError('Favori durumu geçersiz.')
+        if favorite:
+            call_service('POST', MAIN + '/v1/song/favorites', expected_scope=scope, json={'id': song_id})
+        else:
+            call_service('DELETE', MAIN + f'/v1/song/{song_id}/favorites', expected_scope=scope)
+    else:
+        title = text_field(data, 'title', 80).strip()
+        call_service('PUT', MAIN + f'/v1/song/{song_id}', expected_scope=scope, files={'title': (None, title)})
+    return jsonify(ok=True)
+
+
+@features_bp.post('/api/features/stems/<song_id>')
+def separate_song(song_id):
+    song_identifier(song_id)
+    data = request.get_json(silent=True)
+    scope = account_scope()
+    if not isinstance(data, dict) or data.get('account') != scope:
+        raise ValueError('Hesap değişti. Şarkı ayrıntılarını yeniden açın.')
+    result = call_service('POST', MAIN + f'/v1/{song_id}/vocal-remover',
+                          expected_scope=scope, timeout=(10, 120), json={})
+    tracks = {}
+    for name in ('vocals', 'background'):
+        value = result.get(name) if isinstance(result, dict) else None
+        url = decrypt_audio_url(value) if isinstance(value, str) else ''
+        parsed = urlparse(url)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+            return jsonify(error='Musicful iki ayrı ses dosyası döndürmedi.'), 502
+        tracks[name] = url
+    return jsonify(tracks=tracks)
+
+
+@features_bp.get('/api/features/playlist/<playlist_id>/songs')
+def playlist_songs(playlist_id):
+    page = max(1, request.args.get('page', 1, type=int))
+    result = call_service('GET', MAIN + f'/v1/playlist/{song_identifier(playlist_id)}/songs',
+                          params={'page': page, 'limit': 10})
+    songs = result.get('list') if isinstance(result, dict) else None
+    if not isinstance(songs, list):
+        return jsonify(error='Çalma listesindeki şarkılar okunamadı.'), 502
+    total_pages = result.get('total_pages')
+    return jsonify(items=[{'title': row.get('title') or 'Adsız şarkı'} for row in songs if isinstance(row, dict)],
+                   page=page, has_more=page < total_pages if isinstance(total_pages, int) else len(songs) == 10)
+
+
 @features_bp.get('/api/features/production/account')
 def production_account():
     return jsonify(account=account_scope())
@@ -138,6 +209,24 @@ def production_create(kind):
                    'instrumental': 1 if data.get('instrumental') is True else 0,
                    'mv': text_field(data, 'mv', 30), 'area': 'TR', 'grade': 2}
         path = '/v2/basic/text-to-song'
+    elif kind in ('extend', 'add_vocals', 'add_instrumental'):
+        lyrics = text_field(data, 'lyrics', 3500, False)
+        payload = {'continue_clip_id': song_identifier(data.get('song_id')),
+                   'mv': text_field(data, 'mv', 30), 'grade': 2, 'area': 'TR',
+                   'lyrics': lyrics, 'isAiLyrics': False, 'instrumental': int(not lyrics.strip()),
+                   'style': text_field(data, 'style', 800, False), 'title': text_field(data, 'title', 80, False)}
+        if kind == 'extend':
+            start = data.get('continue_at')
+            if type(start) not in (int, float) or not math.isfinite(start) or not 0 <= start <= 3600:
+                raise ValueError('Uzatma başlangıcını saniye olarak girin.')
+            payload['continue_at'] = round(start * 1000)
+        else:
+            if kind == 'add_vocals' and not lyrics.strip():
+                raise ValueError('Vokal eklemek için şarkı sözlerini yazın.')
+            payload['action'] = kind
+            if kind == 'add_instrumental':
+                payload.update(lyrics='', instrumental=1)
+        path = '/v2/advanced/text-to-song'
     elif kind == 'sounds':
         sound_type = data.get('sound_type', 'one_shot')
         bpm = data.get('bpm', 0)
