@@ -1,3 +1,15 @@
+function escapeLibraryText(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+}
+
+function libraryCover(song) {
+    const source = musicfulCoverSource(song.cover_url);
+    return `<span class="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400" aria-hidden="true"><i class="fa-solid fa-music text-xs"></i></span>
+        ${source ? `<img src="${escapeLibraryText(source)}" alt="" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">` : ''}`;
+}
+
 function showResults(songs) {
     // Sonuçlar paneli kaldırıldı, tüm şarkılar kütüphanede listeleniyor
 }
@@ -37,11 +49,11 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
 
     try {
         const query = document.getElementById('librarySearch')?.value.trim() || '';
-        const resp = await fetch(`/api/songs?page=${libraryPage}&limit=${libraryLimit}&q=${encodeURIComponent(query)}${fresh ? '&fresh=1' : ''}`);
+        const resp = await fetch(`/api/songs?page=${libraryPage}&limit=${libraryLimit}&q=${encodeURIComponent(query)}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         const data = await resp.json();
         if (requestId !== libraryRequest) return;
         if (!resp.ok) throw new Error(data.error || 'Şarkılar yüklenemedi.');
-        const songs = data.data.list || [];
+        const { list: songs, total_pages: totalPages } = data.data;
         
         if (loadingSpinner) {
             loadingSpinner.remove();
@@ -60,21 +72,22 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
             return;
         }
 
-        if (songs.length < libraryLimit) {
-            libraryHasMore = false;
-        }
+        libraryHasMore = totalPages == null ? songs.length >= libraryLimit : libraryPage < totalPages;
 
         songs.forEach((song, idx) => {
             knownSongs[song.song_id] = song;
             const dur = song.duration > 0 ? `${Math.round(song.duration / 1000)}s` : 'İşleniyor...';
             const isReady = song.audio_url && song.duration > 0;
-            const songUuid = song.song_id;
+            const songUuid = escapeLibraryText(song.song_id);
             const url = `/api/download/${songUuid}`;
             const badge = song.is_cover ? '<span class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md">Cover</span>' : song.is_upload ? '<span class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md">Yüklendi</span>' : '';
 
             let actions = '';
             if (isReady) {
                 actions = `
+                    <button type="button" onclick="togglePlay(this.closest('[data-sid]').dataset.sid, this)" aria-label="Dinle veya duraklat" title="Dinle veya duraklat" class="shadcn-button-secondary px-3 py-1.5">
+                        <i class="fa-solid fa-play text-[10px]" aria-hidden="true"></i>
+                    </button>
                     <a href="${url}" download class="shadcn-button-secondary px-3 py-1.5 text-xs flex items-center gap-2">
                         <i class="fa-solid fa-download text-[10px]"></i> İndir
                     </a>
@@ -94,35 +107,29 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
                     : `<i class="fa-solid fa-play text-white text-sm"></i>`;
                     
                 coverHtml = `
-                    <div onclick="togglePlay('${songUuid}', this.querySelector('.play-btn-overlay'))" class="relative w-12 h-12 rounded-lg overflow-hidden border border-white/[0.06] flex-shrink-0 bg-zinc-900 group cursor-pointer">
-                        ${song.cover_url 
-                            ? `<img src="${song.cover_url}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=&quot;w-full h-full flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400&quot;><i class=&quot;fa-solid fa-music text-xs&quot;></i></div>'">`
-                            : `<div class="w-full h-full flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400"><i class="fa-solid fa-music text-xs"></i></div>`
-                        }
+                    <button type="button" aria-label="Şarkıyı oynat veya duraklat" onclick="togglePlay(this.closest('[data-sid]').dataset.sid, this)" class="relative w-12 h-12 rounded-lg overflow-hidden border border-white/[0.06] flex-shrink-0 bg-zinc-900 group cursor-pointer">
+                        ${libraryCover(song)}
                         <div class="play-btn-overlay absolute inset-0 bg-black/40 flex items-center justify-center ${isPlayingThis ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity duration-200">
                             ${overlayContent}
                         </div>
-                    </div>
+                    </button>
                 `;
             } else {
                 coverHtml = `
                     <div class="relative w-12 h-12 rounded-lg overflow-hidden border border-white/[0.06] flex-shrink-0 bg-zinc-900">
-                        ${song.cover_url 
-                            ? `<img src="${song.cover_url}" class="w-full h-full object-cover" onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=&quot;w-full h-full flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400&quot;><i class=&quot;fa-solid fa-music text-xs&quot;></i></div>'">`
-                            : `<div class="w-full h-full flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400"><i class="fa-solid fa-music text-xs"></i></div>`
-                        }
+                        ${libraryCover(song)}
                     </div>
                 `;
             }
 
             container.innerHTML += `
-                <div class="shadcn-card p-4 mb-2 fade-in" data-sid="${songUuid}" data-title="${(song.title || 'Adsız').replace(/"/g, '&quot;')}" data-dur="${song.duration || 0}" data-ready="${isReady}" style="animation-delay:${animDelay}s">
+                <div class="shadcn-card p-4 mb-2 fade-in" data-sid="${songUuid}" data-title="${escapeLibraryText(song.title || 'Adsız')}" data-dur="${song.duration || 0}" data-ready="${isReady}" style="animation-delay:${animDelay}s">
                     <div class="flex justify-between items-center gap-3">
                         <div class="flex items-center gap-3 flex-1 min-w-0">
                             ${coverHtml}
                             <div class="flex-1 min-w-0">
                                 <div class="flex items-center gap-3 mb-1">
-                                    <span class="font-bold truncate text-sm tracking-tight">${song.title || 'Adsız'}</span>
+                                    <span class="font-bold truncate text-sm tracking-tight">${escapeLibraryText(song.title || 'Adsız')}</span>
                                     ${badge}
                                 </div>
                                 <div class="text-[10px] font-bold uppercase tracking-widest text-zinc-500 flex items-center gap-3">
@@ -132,7 +139,7 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
                         </div>
                         <div class="flex gap-2 flex-shrink-0">${actions}</div>
                     </div>
-                    ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${song.style}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${song.lyrics}</pre></div></details></div>` : ''}
+                    ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${escapeLibraryText(song.style)}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${escapeLibraryText(song.lyrics)}</pre></div></details></div>` : ''}
                 </div>
             `;
         });
@@ -142,9 +149,9 @@ async function loadAllSongs(isNextPage = false, fresh = false) {
         if (requestId !== libraryRequest) return;
         if (loadingSpinner) loadingSpinner.remove();
         if (!isNextPage) {
-            container.innerHTML = `<div class="text-center py-12"><i class="fa-solid fa-triangle-exclamation text-2xl text-red-500 mb-3"></i><p class="text-red-500 text-xs font-bold uppercase tracking-widest">${e.message}</p></div>`;
+            container.innerHTML = `<div class="text-center py-12"><i class="fa-solid fa-triangle-exclamation text-2xl text-red-500 mb-3"></i><p class="text-red-500 text-xs font-bold uppercase tracking-widest">${escapeLibraryText(e.message)}</p></div>`;
         } else {
-            console.error(e);
+            if (typeof showNotification === 'function') showNotification('Kütüphane', e.message, 'error');
         }
     } finally {
         if (requestId === libraryRequest) libraryLoading = false;
@@ -157,7 +164,8 @@ function togglePlay(uuid, btn) {
 
     if(fpAudio && fpCurrentId === url) {
         if (fpAudio.paused) {
-            fpAudio.play().catch(e => console.warn('Oynatma hatası:', e));
+            const audio = fpAudio;
+            audio.play().catch(error => reportPlaybackError(audio, error));
         } else {
             fpAudio.pause();
         }
@@ -218,20 +226,16 @@ function syncSongs(newSongs) {
                 const url = `/api/download/${sid}`;
                 const dur = song.duration > 0 ? `${Math.round(song.duration/1000)}s` : 'N/A';
                 const badge = song.is_cover ? '<span class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md">Cover</span>' : song.is_upload ? '<span class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md">Yüklendi</span>' : '';
-                const coverHtml = song.cover_url 
-                    ? `<div class="w-12 h-12 rounded-lg overflow-hidden border border-white/[0.06] flex-shrink-0 bg-zinc-900">
-                         <img src="${song.cover_url}" class="w-full h-full object-cover" onerror="this.style.display='none'; this.parentElement.innerHTML='<div class=&quot;w-full h-full flex items-center justify-center bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-400&quot;><i class=&quot;fa-solid fa-music text-xs&quot;></i></div>'">
-                       </div>`
-                    : `<div class="w-12 h-12 rounded-lg border border-white/[0.06] flex-shrink-0 bg-gradient-to-br from-violet-500/20 to-indigo-500/10 flex items-center justify-center text-violet-400">
-                         <i class="fa-solid fa-music text-xs"></i>
-                       </div>`;
+                const coverHtml = `<div class="relative w-12 h-12 rounded-lg overflow-hidden border border-white/[0.06] flex-shrink-0 bg-zinc-900">
+                    ${libraryCover(song)}
+                </div>`;
                 card.innerHTML = `
                     <div class="flex justify-between items-center gap-3">
                         <div class="flex items-center gap-3 flex-1 min-w-0">
                             ${coverHtml}
                             <div class="flex-1 min-w-0">
                                 <div class="flex items-center gap-3 mb-1">
-                                    <span class="font-bold truncate text-sm tracking-tight">${song.title || 'Adsız'}</span>
+                                    <span class="font-bold truncate text-sm tracking-tight">${escapeLibraryText(song.title || 'Adsız')}</span>
                                     ${badge}
                                 </div>
                                 <div class="text-[10px] font-bold uppercase tracking-widest text-zinc-500 flex items-center gap-3">
@@ -248,7 +252,7 @@ function syncSongs(newSongs) {
                             </a>
                         </div>
                     </div>
-                    ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${song.style}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${song.lyrics}</pre></div></details></div>` : ''}
+                    ${song.lyrics ? `<div class="pl-[60px]"><details class="mt-2"><summary class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 cursor-pointer hover:text-zinc-400 transition"><i class="fa-solid fa-chevron-right mr-1.5"></i>Sözler & Tarz</summary><div class="text-[10px] text-zinc-500 mt-2 bg-zinc-950 border border-zinc-900 rounded-md p-3 leading-relaxed">${song.style ? `<div class="mb-2 pb-2 border-b border-zinc-900/60"><span class="text-zinc-400 font-bold uppercase mr-1">Tarz:</span> ${escapeLibraryText(song.style)}</div>` : ''}<pre class="whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">${escapeLibraryText(song.lyrics)}</pre></div></details></div>` : ''}
                 `;
                 card.classList.add('border-white');
                 setTimeout(() => card.classList.remove('border-white'), 3000);

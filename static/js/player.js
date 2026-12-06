@@ -128,6 +128,23 @@ function playbackSource(src) {
         : '/api/stream/' + encodeURIComponent(songId);
 }
 
+function musicfulCoverSource(coverUrl) {
+    if (!coverUrl) return '';
+    return /^https:\/\/files\.(topmediai\.com|musicful\.ai)\//i.test(coverUrl)
+        ? '/api/song-cover?url=' + encodeURIComponent(coverUrl)
+        : coverUrl;
+}
+
+function renderPlayerCover(art, coverUrl) {
+    art.innerHTML = '<i class="fa-solid fa-music" aria-hidden="true"></i>';
+    if (!coverUrl) return;
+    const image = document.createElement('img');
+    image.alt = '';
+    image.onerror = () => image.remove();
+    image.src = musicfulCoverSource(coverUrl);
+    art.appendChild(image);
+}
+
 function playSong(src, title, coverUrl = null) {
     if(fpAudio) { fpAudio.pause(); fpAudio.src = ''; }
     fpAudio = new Audio();
@@ -165,15 +182,7 @@ function playSong(src, title, coverUrl = null) {
     const artEl = document.getElementById('fpArt');
     if (artEl) {
         artEl.classList.remove('playing');
-        if (coverUrl) {
-            artEl.style.backgroundImage = `url(${coverUrl})`;
-            artEl.style.backgroundSize = 'cover';
-            artEl.style.backgroundPosition = 'center';
-            artEl.innerHTML = '';
-        } else {
-            artEl.style.backgroundImage = 'none';
-            artEl.innerHTML = '<i class="fa-solid fa-music"></i>';
-        }
+        renderPlayerCover(artEl, coverUrl);
     }
     document.getElementById('footerPlayer')?.classList.add('active');
     document.body.classList.add('footer-open');
@@ -187,6 +196,13 @@ function playSong(src, title, coverUrl = null) {
 
 function reportPlaybackError(audio, error) {
     if (fpAudio !== audio || error?.name === 'AbortError' || audio._errorReported) return;
+    const song = fpCurrentId?.match(/^\/api\/download\/([^/?#]+)$/);
+    if (song && error?.name !== 'NotAllowedError' && !audio._usedStreamFallback) {
+        audio._usedStreamFallback = true;
+        audio.src = '/api/stream/' + song[1] + '?proxy=1';
+        audio.play().catch(nextError => reportPlaybackError(audio, nextError));
+        return;
+    }
     audio._errorReported = true;
     const icon = document.getElementById('fpPlayIcon');
     if (icon) icon.className = 'fa-solid fa-play';
@@ -443,18 +459,8 @@ function restorePlayerState() {
             fpCurrentId = stateObj.currentId || stateObj.src;
             
             const artEl = document.getElementById('fpArt');
-            if (artEl) {
-                if (fpAudio.coverUrl) {
-                    artEl.style.backgroundImage = `url(${fpAudio.coverUrl})`;
-                    artEl.style.backgroundSize = 'cover';
-                    artEl.style.backgroundPosition = 'center';
-                    artEl.innerHTML = '';
-                } else {
-                    artEl.style.backgroundImage = 'none';
-                    artEl.innerHTML = '<i class="fa-solid fa-music"></i>';
-                }
-            }
-            
+            if (artEl) renderPlayerCover(artEl, fpAudio.coverUrl);
+
             let savedVol = localStorage.getItem('global_volume');
             if (savedVol !== null) {
                 fpAudio.volume = parseFloat(savedVol);

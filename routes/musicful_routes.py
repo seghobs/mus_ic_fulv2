@@ -4,6 +4,7 @@ import threading
 import io
 import time
 import json
+from urllib.parse import urlsplit
 from core.auth import load_token, api_headers, get_headers
 from core.config import BASE_URL, COMMUNITY_URL, FILES_URL
 from core.tasks import sse_notify
@@ -49,20 +50,22 @@ def decrypt_audio_url(encrypted_url):
         print(f"[Decryption Error] {e}")
         return ""
 
-def get_song_url(song_uuid, token=None):
+def get_song_url(song_uuid, token=None, fresh=False):
     token = token or load_token()
     with _song_urls_lock:
         cached = _song_urls.get((token, str(song_uuid)))
-        if cached and cached[1] > time.monotonic():
+        if not fresh and cached and cached[1] > time.monotonic():
             return cached[0]
     
     # 1. Try task results endpoint
     try:
-        resp = requests.get(f"{BASE_URL}/v2/task/results?ids={song_uuid}", headers=api_headers(token), verify=False)
+        resp = requests.get(f"{BASE_URL}/v2/task/results?ids={song_uuid}", headers=api_headers(token))
         if resp.status_code == 200:
             results = resp.json().get("data", {}).get("result", [])
-            if results:
-                enc_url = results[0].get("audio_url", "")
+            for result in results:
+                if str(result.get("song_id") or result.get("id")) != song_uuid:
+                    continue
+                enc_url = result.get("audio_url", "")
                 dec_url = decrypt_audio_url(enc_url)
                 if dec_url:
                     remember_song_urls(token, [{"song_id": song_uuid, "audio_url": dec_url}])
@@ -72,11 +75,11 @@ def get_song_url(song_uuid, token=None):
         
     # 2. Try songs list endpoint
     try:
-        resp = requests.get(f"{BASE_URL}/v1/songs?page=1&limit=100", headers=api_headers(token), verify=False)
+        resp = requests.get(f"{BASE_URL}/v1/songs?page=1&limit=100", headers=api_headers(token))
         if resp.status_code == 200:
             song_list = resp.json().get("data", {}).get("list", [])
             for s in song_list:
-                if s.get("song_id") == song_uuid or s.get("id") == song_uuid:
+                if str(s.get("song_id")) == song_uuid or str(s.get("id")) == song_uuid:
                     enc_url = s.get("audio_url", "")
                     dec_url = decrypt_audio_url(enc_url)
                     if dec_url:
@@ -202,6 +205,8 @@ def is_auth_or_credit_error(resp_data):
     if not isinstance(resp_data, dict):
         return False
     code = resp_data.get("code") or resp_data.get("status")
+    if str(code) in ("504", "400001"):
+        return False
     msg = str(resp_data.get("message") or resp_data.get("msg") or "").lower()
     if code in [401, 403, 401000, 401001, 403000, 403001]:
         return True
@@ -374,19 +379,57 @@ def api_poll(task_ids):
 
 @musicful_bp.route("/api/stream/<song_uuid>")
 def api_stream(song_uuid):
-    # Let the browser stream and seek against the CDN directly.
-    # This fallback is only needed when the song URL is not already in the UI.
+    if request.args.get("proxy") == "1":
+        return stream_song(song_uuid, attachment=False)
     return redirect(get_song_url(song_uuid), code=302)
+
+
+@musicful_bp.route("/api/song-cover")
+def api_song_cover():
+    url = request.args.get("url", "")
+    try:
+        source = urlsplit(url)
+        if (source.scheme != "https" or source.netloc not in ("files.topmediai.com", "files.musicful.ai")
+                or not source.path or source.fragment):
+            return "", 400
+        with streaming_requests.get(url, stream=True, allow_redirects=False, timeout=(5, 10),
+                                    headers={"Referer": "https://www.musicful.ai/"}) as upstream:
+            mime = upstream.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if upstream.status_code != 200 or mime not in ("image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"):
+                return "", 404
+            image = bytearray()
+            for chunk in upstream.iter_content(chunk_size=65536):
+                image.extend(chunk)
+                if len(image) > 8 * 1024 * 1024:
+                    return "", 502
+    except ValueError:
+        return "", 400
+    except streaming_requests.RequestException:
+        return "", 502
+    return Response(bytes(image), mimetype=mime, headers={
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @musicful_bp.route("/api/download/<song_uuid>")
 def api_download(song_uuid):
+    return stream_song(song_uuid, attachment=True)
+
+
+def stream_song(song_uuid, attachment):
     url = get_song_url(song_uuid)
     headers = {"Accept-Encoding": "identity"}
     if request.headers.get("Range"):
         headers["Range"] = request.headers["Range"]
     try:
         upstream = streaming_requests.get(url, headers=headers, stream=True, timeout=(10, 30))
+        if upstream.status_code in (401, 403, 404, 410):
+            upstream.close()
+            refreshed_url = get_song_url(song_uuid, fresh=True)
+            if refreshed_url == url:
+                return jsonify({"error": "Dosya hazır değil", "ready": False}), 502
+            upstream = streaming_requests.get(refreshed_url, headers=headers, stream=True, timeout=(10, 30))
     except streaming_requests.RequestException:
         return jsonify({"error": "Dosyaya ulaşılamadı"}), 502
     if upstream.status_code not in (200, 206):
@@ -401,7 +444,9 @@ def api_download(song_uuid):
             upstream.close()
 
     response = Response(stream_with_context(chunks()), status=upstream.status_code, mimetype="audio/mpeg")
-    response.headers.set("Content-Disposition", "attachment", filename=f"{song_uuid}.mp3")
+    if attachment:
+        response.headers.set("Content-Disposition", "attachment", filename=f"{song_uuid}.mp3")
+    response.headers["Cache-Control"] = "no-store"
     for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
         if name in upstream.headers:
             response.headers[name] = upstream.headers[name]

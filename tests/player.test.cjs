@@ -43,6 +43,9 @@ test('media failure is visible once and stale audio errors are ignored', () => {
     context.showNotification=()=>messages++;
     context.playLocalSong('song1','Test');
     instances[0].onerror();
+    assert.equal(instances[0].src, '/api/stream/song1?proxy=1');
+    assert.equal(instances[0].playCalls, 2);
+    assert.equal(messages, 0);
     instances[0].onerror();
     assert.equal(messages,1);
     context.playLocalSong('song1','Next');

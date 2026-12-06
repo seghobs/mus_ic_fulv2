@@ -117,3 +117,33 @@ test('successful submission closes confirmation; double clicks send only one req
     context.setGenerationSubmitted(false);
     assert.equal(hidden.generationConfirmation, false);
 });
+
+test('duplicate and timeout responses refresh the library without submitting again', async () => {
+    for (const status of [400001, 504]) {
+        const hidden = {};
+        const parts = {};
+        const elements = {};
+        const element = id => elements[id] ||= {
+            classList: {toggle: (_, value) => {hidden[id] = value;}},
+            focus(){}, scrollIntoView(){}, prepend(){},
+            querySelector: key => parts[key] ||= {classList: {remove(){}}, parentElement: {}}
+        };
+        let posts = 0;
+        const refreshes = [];
+        const context = vm.createContext({
+            document: {getElementById: element, createElement: () => element('card')},
+            state: {title: 'Test', mode: 'text-to-song'}, activeTaskCounter: 0,
+            activeTasks: {}, saveActiveTasks(){},
+            loadAllSongs: (...args) => refreshes.push(args),
+            fetch: async () => {posts++; return {ok:true, json:async () => ({status})};}
+        });
+        vm.runInContext(source, context);
+        await context.createSong();
+        await context.createSong();
+        assert.equal(posts, 1);
+        assert.equal(hidden.generationConfirmation, true);
+        assert.deepEqual(refreshes, [[false, true]]);
+        assert.match(parts['.ct-text'].textContent, /kütüphane/i);
+        assert.deepEqual(Object.keys(context.activeTasks), []);
+    }
+});

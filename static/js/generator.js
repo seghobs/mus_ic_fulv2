@@ -72,8 +72,14 @@ async function createSong() {
             headers:{'Content-Type':'application/json'},
             body: JSON.stringify(bodyData)
         });
-        const data = await resp.json();
-        if(resp.ok && Array.isArray(data.data?.song_ids) && data.data.song_ids.length > 0) {
+        const data = await resp.json().catch(error => {
+            if (resp.status === 504) return {};
+            throw error;
+        });
+        const code = String(data.code ?? data.status ?? resp.status);
+        const duplicate = code === '400001' ||
+            /task is in progress.*do not repeat/i.test(data.message || data.msg || '');
+        if ((resp.ok || duplicate) && Array.isArray(data.data?.song_ids) && data.data.song_ids.length > 0) {
             if(typeof removeDraftState === 'function') removeDraftState('active_cover');
             const songIds = data.data.song_ids;
             const text = card.querySelector('.ct-text');
@@ -86,6 +92,18 @@ async function createSong() {
             }
             setGenerationSubmitted(true);
             pollForTask(taskId, songIds);
+        } else if (duplicate || code === '504' || resp.status === 504) {
+            delete activeTasks[taskId];
+            saveActiveTasks();
+            const notice = card.querySelector('.ct-text');
+            notice.classList.remove('truncate');
+            notice.textContent = duplicate
+                ? 'Musicful mevcut bir üretimin sürdüğünü bildiriyor. Şarkılar tamamlandığında kütüphaneyi yenile.'
+                : 'Musicful zamanında yanıt vermedi. İstek ulaşmış olabilir. Tekrar göndermeden önce kütüphaneyi kontrol et.';
+            card.querySelector('.fa-spinner').className = 'fa-solid fa-clock text-amber-300 text-xs';
+            card.querySelector('.ct-bar').parentElement.hidden = true;
+            setGenerationSubmitted(true);
+            if (typeof loadAllSongs === 'function') loadAllSongs(false, true);
         } else {
             taskError(card, data.error || data.message || data.msg || 'Üretim başlatılamadı. Lütfen tekrar deneyin.');
         }
